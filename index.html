@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt">
+<html lang="pt-PT">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -8,9 +8,6 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Manrope:wght@500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -76,7 +73,7 @@
 
         <form id="add-exercise-form">
           <div class="field grow">
-            <label for="ex-name">Novo exercício</label>
+            <label for="ex-name" id="ex-name-label">Novo exercício</label>
             <input type="text" id="ex-name" placeholder="ex: Flexões" maxlength="30">
           </div>
           <div class="add-exercise-row">
@@ -90,6 +87,7 @@
             </div>
             <button id="btn-add-exercise" type="submit" class="secondary add-btn">+</button>
           </div>
+          <button id="btn-cancel-edit" type="button" class="secondary" hidden>Cancelar edição</button>
         </form>
       </div>
 
@@ -98,6 +96,12 @@
         <div class="stats" id="history-stats"></div>
         <div class="section-label">Treinos concluídos</div>
         <div class="history-list" id="history-list"></div>
+        <div class="section-label">Cópia dos dados</div>
+        <div class="setup-actions">
+          <button id="btn-export" type="button" class="secondary">Exportar</button>
+          <button id="btn-import" type="button" class="secondary">Importar</button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden>
+        </div>
       </div>
 
     </div>

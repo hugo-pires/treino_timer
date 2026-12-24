@@ -1,3 +1,31 @@
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/barlow-condensed-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/barlow-condensed-700.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Manrope";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("fonts/manrope.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Fraunces";
+  font-weight: 500 600;
+  font-display: swap;
+  src: url("fonts/fraunces.woff2") format("woff2");
+}
+
 :root {
   --bg: #0f172a;
   --bg-2: #1e293b;
@@ -486,6 +514,10 @@ button.round {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+button.round svg[hidden] {
+  display: none;
 }
 
 button.round svg {
