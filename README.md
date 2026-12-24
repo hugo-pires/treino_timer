@@ -34,6 +34,9 @@ escuro, uma cor de destaque por fase (preparação / trabalho / descanso).
   sem build step).
 - `manifest.json` + `service-worker.js` — tornam a app instalável e utilizável
   offline (cache do app shell).
+- `fonts/` — Barlow Condensed, Manrope e Fraunces (só caracteres latinos), com as
+  licenças OFL.
+- `tests/` — testes no browser.
 - `icons/` — ícones gerados com Pillow (`icon-192.png`, `icon-512.png`,
   `icon-maskable-512.png`).
 
@@ -48,9 +51,9 @@ separador aberto é lembrado):
 - **Plano** — construtor: exercícios, preparação, descanso, repetições do
   circuito, nome e guardar.
 - **Catálogo** — exercícios guardados: "+ plano", editar (actualiza só o
-  catálogo) e apagar.
+  catálogo) e apagar. Não aceita dois exercícios com o mesmo nome.
 - **Histórico** — resumo (treinos esta semana, total, tempo total) e a lista de
-  treinos concluídos.
+  treinos concluídos; exportar e importar os dados.
 
 ## Possível extensão: exercícios com carga
 
@@ -63,21 +66,58 @@ histórico a guardar peso × repetições por série.
 
 ```
 cd treino_timer/
-python3 -m http.server 8000
+python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Abre `http://localhost:8000` no telemóvel (mesma rede) ou no browser do PC.
+Abre `http://localhost:8000` no browser do PC.
+
+## Onde está alojado
+
+GitHub Pages, a partir do ramo `master`: <https://hugo-pires.github.io/treino_timer/>.
+A página e o repositório são **públicos**; os planos e o histórico não, porque ficam só
+no telemóvel. Enviar para o `master` publica logo a versão nova.
+
+Passar a alojamento privado (Tailscale Serve) está em aberto. Os dados pertencem ao
+endereço: ao mudar, exportar no endereço antigo e importar no novo **antes** de
+desinstalar a app antiga.
 
 ## Instalar no telemóvel Android
 
-1. Hospeda a pasta nalgum lado estático e com HTTPS (Netlify Drop, GitHub Pages,
-   etc. — o Service Worker exige HTTPS ou localhost).
-2. Abre o link no Chrome do telemóvel.
-3. Menu ⋮ → "Adicionar ao ecrã principal" / "Instalar app".
+1. Abre o endereço acima no Chrome do telemóvel.
+2. Menu ⋮ → "Adicionar ao ecrã principal" / "Instalar app".
+
+## Cópia dos dados
+
+Separador Histórico, em baixo. **Exportar** descarrega um ficheiro JSON com planos,
+catálogo e histórico. **Importar** junta esse ficheiro ao que já existe e nunca substitui:
+o que for igual é ignorado, e um plano ou exercício com o mesmo nome mas conteúdo
+diferente entra como "Nome (importado)". O plano em edição não vai na cópia.
+
+Limpar os dados do site no Chrome apaga tudo: convém exportar de vez em quando.
+
+## Publicar uma alteração
+
+Aumentar a versão em `CACHE_NAME` (`service-worker.js`) sempre que mudar qualquer ficheiro
+da app; sem isso, os telemóveis ficam com a versão antiga. Um ficheiro novo entra também na
+lista `ASSETS`.
+
+## Testes
+
+```
+uv run --no-project --with playwright playwright install chromium   # só da primeira vez
+uv run --no-project --with pytest --with playwright pytest tests
+```
+
+Correm num Chromium sem janela, com relógio simulado. Não substituem uma experiência no
+telemóvel (som, vibração, ecrã aceso).
 
 ## Notas técnicas
 
-- Sem dependências externas, sem framework — só HTML/CSS/JS.
+- Sem dependências externas, sem framework — só HTML/CSS/JS. Não faz pedidos a outros
+  servidores.
+- O tempo vem do relógio e não da contagem de tiques: se o Chrome travar a página em
+  segundo plano, ao voltar a app está no passo certo. Com a página travada não há bips.
+- A duração no histórico inclui as pausas.
 - Áudio dos beeps gerado via Web Audio API (osciladores), sem ficheiros de som.
 - Vibração via Vibration API, mantém o ecrã aceso durante o treino via Wake
   Lock API (com fallback silencioso se o browser não suportar).
