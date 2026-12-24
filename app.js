@@ -2,11 +2,33 @@
 
 const PRESETS_KEY = 'treino-timer-presets-v2';
 const HISTORY_KEY = 'treino-timer-history-v1';
-const HISTORY_MAX_ENTRIES = 200;
+const HISTORY_MAX_ENTRIES = 5000;
 const CATALOG_KEY = 'treino-timer-exercise-catalog-v1';
 const RING_CIRCUMFERENCE = 2 * Math.PI * 108; // r=108, matches SVG in index.html
 
 const el = (id) => document.getElementById(id);
+
+// ---------- Storage ----------
+
+function loadList(key) {
+  try {
+    const list = JSON.parse(localStorage.getItem(key));
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+// Returns false (and says so) when the browser refuses to store the data.
+function store(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    toast('Sem espaço para guardar os dados');
+    return false;
+  }
+}
 
 const screens = {
   setup: el('screen-setup'),
@@ -27,6 +49,7 @@ const TABS = ['treino', 'plano', 'catalogo', 'historico'];
 
 function showTab(name) {
   if (!TABS.includes(name)) name = 'treino';
+  if (name !== 'catalogo') stopCatalogEdit();
   for (const t of TABS) {
     el(`tab-${t}`).classList.toggle('active', t === name);
   }
@@ -57,15 +80,18 @@ function toast(msg) {
 
 let exercises = []; // [{name, mode: 'time'|'reps', seconds?, reps?}]
 let addMode = 'time';
-let editingCatalog = null; // catalog entry name being edited via the add-exercise form (Catálogo tab)
+let editingCatalog = null; // name of the catalog entry being edited, if any
 
 const modeToggle = el('mode-toggle');
 modeToggle.addEventListener('click', (ev) => {
   const btn = ev.target.closest('.mode-btn');
-  if (!btn) return;
-  addMode = btn.dataset.mode;
+  if (btn) setAddMode(btn.dataset.mode);
+});
+
+function setAddMode(mode) {
+  addMode = mode;
   for (const b of modeToggle.querySelectorAll('.mode-btn')) {
-    b.classList.toggle('active', b === btn);
+    b.classList.toggle('active', b.dataset.mode === mode);
   }
   const valueInput = el('ex-value');
   const valueLabel = el('ex-value-label');
@@ -78,14 +104,14 @@ modeToggle.addEventListener('click', (ev) => {
     valueInput.value = '30';
     valueInput.max = '3600';
   }
-});
+}
 
 function exerciseValueText(ex) {
   return ex.mode === 'reps' ? `× ${ex.reps}` : `${ex.seconds}s`;
 }
 
 function renderExerciseList() {
-  renderDraftCard();
+  draftChanged();
   const container = el('exercise-list');
   container.innerHTML = '';
   if (exercises.length === 0) {
@@ -153,15 +179,18 @@ el('add-exercise-form').addEventListener('submit', (ev) => {
     return;
   }
   const newEx = addMode === 'reps' ? { name, mode: 'reps', reps: value } : { name, mode: 'time', seconds: value };
-  if (editingCatalog) {
-    // Came from "editar": rename/replace the original entry.
-    saveCatalog(loadCatalog().filter((e) => e.name !== editingCatalog));
-    editingCatalog = null;
-    toast('Catálogo actualizado');
-  } else {
-    toast(`${name} guardado no catálogo`);
+  const catalog = loadCatalog();
+  if (name !== editingCatalog && catalog.some((e) => e.name === name)) {
+    toast(`Já existe "${name}" no catálogo`);
+    nameInput.focus();
+    return;
   }
-  upsertCatalogEntry({ ...newEx });
+  const i = catalog.findIndex((e) => e.name === editingCatalog);
+  if (i >= 0) catalog[i] = newEx; else catalog.push(newEx);
+  if (!saveCatalog(catalog)) return;
+  toast(i >= 0 ? 'Catálogo actualizado' : `${name} guardado no catálogo`);
+  stopCatalogEdit();
+  renderCatalog();
   nameInput.value = '';
   valueInput.value = addMode === 'reps' ? '12' : '30';
   nameInput.focus();
@@ -181,25 +210,9 @@ el('pick-exercise-form').addEventListener('submit', (ev) => {
 
 // ---------- Exercise catalog (reusable exercise definitions) ----------
 
-function loadCatalog() {
-  try {
-    return JSON.parse(localStorage.getItem(CATALOG_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
+const loadCatalog = () => loadList(CATALOG_KEY);
 
-function saveCatalog(catalog) {
-  localStorage.setItem(CATALOG_KEY, JSON.stringify(catalog));
-}
-
-function upsertCatalogEntry(entry) {
-  const catalog = loadCatalog();
-  const i = catalog.findIndex((e) => e.name === entry.name);
-  if (i >= 0) catalog[i] = entry; else catalog.push(entry);
-  saveCatalog(catalog);
-  renderCatalog();
-}
+const saveCatalog = (catalog) => store(CATALOG_KEY, catalog);
 
 function renderPlanPicker(catalog) {
   const pick = el('plan-pick');
@@ -265,6 +278,7 @@ function renderCatalog() {
     del.className = 'del';
     del.textContent = '✕';
     del.addEventListener('click', () => {
+      if (editingCatalog === entry.name) stopCatalogEdit();
       saveCatalog(loadCatalog().filter((e) => e.name !== entry.name));
       renderCatalog();
     });
@@ -274,30 +288,35 @@ function renderCatalog() {
   }
 }
 
-// Loads a catalog entry into the add-exercise form; submitting it upserts by name.
+// Loads a catalog entry into the add-exercise form; submitting it replaces that entry.
+// Leaving the tab or cancelling drops the edit, so it never leaks into the next exercise.
 function editCatalogEntry(entry) {
   editingCatalog = entry.name;
-  const btn = modeToggle.querySelector(`[data-mode="${entry.mode}"]`);
-  btn.click();
+  setAddMode(entry.mode);
+  el('ex-name-label').textContent = `A editar: ${entry.name}`;
   el('ex-name').value = entry.name;
   el('ex-value').value = entry.mode === 'reps' ? entry.reps : entry.seconds;
-  showTab('catalogo');
+  el('btn-cancel-edit').hidden = false;
+  el('btn-add-exercise').textContent = '✓';
   el('ex-name').focus();
 }
 
+function stopCatalogEdit() {
+  if (editingCatalog === null) return;
+  editingCatalog = null;
+  setAddMode(addMode);
+  el('ex-name-label').textContent = 'Novo exercício';
+  el('ex-name').value = '';
+  el('btn-cancel-edit').hidden = true;
+  el('btn-add-exercise').textContent = '+';
+}
+
+el('btn-cancel-edit').addEventListener('click', stopCatalogEdit);
+
 // ---------- Presets (saved plans) ----------
 
-function loadPresets() {
-  try {
-    return JSON.parse(localStorage.getItem(PRESETS_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
-
-function savePresets(presets) {
-  localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
-}
+const loadPresets = () => loadList(PRESETS_KEY);
+const savePresets = (presets) => store(PRESETS_KEY, presets);
 
 function lastPlanName() {
   try { return localStorage.getItem(LAST_PLAN_KEY); } catch { return null; }
@@ -367,34 +386,82 @@ function renderPresets() {
       meta: planMetaText(p) + (p.name === last ? ' · último usado' : ''),
       highlight: p.name === last,
       onStart: () => {
-        applyPreset(p);
-        startWorkout();
+        startWorkout(p); // runs the saved plan without touching the one being edited
       },
       onEdit: () => {
+        if (draftUnsaved() && !confirm('O plano em edição não está guardado. Substituir?')) return;
         applyPreset(p);
         showTab('plano');
       },
       onDelete: () => {
+        if (!confirm(`Apagar o plano "${p.name}"?`)) return;
         savePresets(loadPresets().filter((x) => x.name !== p.name));
         renderPresets();
+        renderDraftCard();
       },
     }));
   }
 }
 
-// Card for the unsaved plan currently being built in the Plano tab.
+// ---------- Draft (the plan being built in the Plano tab) ----------
+
+const DRAFT_KEY = 'treino-timer-draft-v1';
+const DRAFT_FIELDS = ['prepare', 'rest', 'rounds', 'preset-name'];
+
+function numberField(id) {
+  const input = el(id);
+  const n = input.value.trim() === '' ? NaN : Math.round(Number(input.value));
+  const fallback = Number(input.defaultValue);
+  return Number.isFinite(n) ? Math.min(Number(input.max), Math.max(Number(input.min), n)) : fallback;
+}
+
+function currentDraft() {
+  return {
+    name: el('preset-name').value.trim(),
+    prepare: numberField('prepare'),
+    rest: numberField('rest'),
+    rounds: numberField('rounds'),
+    exercises: exercises.map((e) => ({ ...e })),
+  };
+}
+
+// Compares what a plan does, whatever the property order.
+function planKey(p) {
+  return JSON.stringify([p.name, p.prepare, p.rest, p.rounds,
+    p.exercises.map((e) => [e.name, e.mode, e.mode === 'reps' ? e.reps : e.seconds])]);
+}
+
+function draftUnsaved() {
+  const draft = currentDraft();
+  return draft.exercises.length > 0 && !loadPresets().some((p) => planKey(p) === planKey(draft));
+}
+
+function draftChanged() {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(currentDraft())); } catch { /* storage unavailable */ }
+  renderDraftCard();
+}
+
+for (const id of DRAFT_FIELDS) {
+  el(id).addEventListener('input', draftChanged);
+}
+
+function restoreDraft() {
+  try {
+    const draft = cleanPlan(JSON.parse(localStorage.getItem(DRAFT_KEY)), { allowUnnamed: true, allowEmpty: true });
+    if (draft) applyPreset(draft);
+  } catch { /* no usable draft */ }
+}
+
 function renderDraftCard() {
   const container = el('draft-card');
   container.innerHTML = '';
-  const name = el('preset-name').value.trim();
-  const saved = loadPresets().find((p) => p.name === name);
-  const unchanged = saved && JSON.stringify(saved.exercises) === JSON.stringify(exercises);
-  el('draft-label').hidden = exercises.length === 0 || unchanged;
-  if (exercises.length === 0 || unchanged) return;
+  const unsaved = draftUnsaved();
+  el('draft-label').hidden = !unsaved;
+  if (!unsaved) return;
   container.appendChild(buildPlanCard({
     title: el('preset-name').value.trim() || 'Plano actual',
-    meta: `${exercises.length} ex. · não guardado`,
-    onStart: startWorkout,
+    meta: `${planMetaText(currentDraft())} · não guardado`,
+    onStart: () => startWorkout(),
     onEdit: () => showTab('plano'),
   }));
 }
@@ -418,34 +485,19 @@ el('btn-save-preset').addEventListener('click', () => {
     el('plan-pick').focus();
     return;
   }
-  const preset = {
-    name,
-    prepare: Number(el('prepare').value),
-    rest: Number(el('rest').value),
-    rounds: Number(el('rounds').value),
-    exercises: exercises.map((e) => ({ ...e })),
-  };
+  const preset = currentDraft();
   const presets = loadPresets().filter((p) => p.name !== name);
   presets.push(preset);
-  savePresets(presets);
+  if (!savePresets(presets)) return;
+  applyPreset(preset); // shows the values as saved, after rounding and limits
   renderPresets();
-  renderDraftCard();
   toast('Plano guardado');
 });
 
 // ---------- History (completed workouts) ----------
 
-function loadHistory() {
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
-
-function saveHistory(history) {
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
-}
+const loadHistory = () => loadList(HISTORY_KEY);
+const saveHistory = (history) => store(HISTORY_KEY, history);
 
 function formatHistoryDate(iso) {
   const d = new Date(iso);
@@ -453,7 +505,8 @@ function formatHistoryDate(iso) {
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const hh = String(d.getHours()).padStart(2, '0');
   const min = String(d.getMinutes()).padStart(2, '0');
-  return `${dd}/${mm} ${hh}:${min}`;
+  const year = d.getFullYear() === new Date().getFullYear() ? '' : `/${d.getFullYear()}`;
+  return `${dd}/${mm}${year} ${hh}:${min}`;
 }
 
 function exerciseDetailText(ex) {
@@ -562,6 +615,7 @@ function renderHistory() {
   clearBtn.className = 'secondary';
   clearBtn.textContent = 'Limpar histórico';
   clearBtn.addEventListener('click', () => {
+    if (!confirm('Apagar todo o histórico de treinos?')) return;
     saveHistory([]);
     renderHistory();
   });
@@ -569,12 +623,12 @@ function renderHistory() {
   container.appendChild(actions);
 }
 
-function recordHistory() {
+function recordHistory(endTime) {
   if (!currentCfg) return;
   const entry = {
     date: new Date().toISOString(),
-    planName: el('preset-name').value.trim() || null,
-    durationSeconds: Math.max(0, Math.round((Date.now() - workoutStartTime) / 1000)),
+    planName: currentCfg.name || null,
+    durationSeconds: Math.max(0, Math.round((endTime - workoutStartTime) / 1000)),
     rounds: currentCfg.rounds,
     exercises: currentCfg.exercises.map((e) => ({ ...e })),
   };
@@ -585,6 +639,165 @@ function recordHistory() {
   renderHistory();
 }
 
+// ---------- Backup: export / import ----------
+
+const cleanName = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+function cleanInt(v, min, max) {
+  const n = typeof v === 'number' ? Math.round(v) : NaN;
+  return n >= min && n <= max ? n : null;
+}
+
+function cleanExercise(e) {
+  const name = cleanName(e?.name, 30);
+  if (!name) return null;
+  if (e.mode === 'reps') {
+    const reps = cleanInt(e.reps, 1, 999);
+    return reps && { name, mode: 'reps', reps };
+  }
+  const seconds = cleanInt(e.seconds, 1, 3600);
+  return seconds && { name, mode: 'time', seconds };
+}
+
+// Null if any exercise is unusable: a plan is never imported with pieces missing.
+function cleanExercises(list) {
+  if (!Array.isArray(list)) return null;
+  const out = list.map(cleanExercise);
+  return out.every(Boolean) ? out : null;
+}
+
+function cleanPlan(p, { allowUnnamed = false, allowEmpty = false } = {}) {
+  const name = cleanName(p?.name, 100);
+  const list = cleanExercises(p?.exercises);
+  const prepare = cleanInt(p?.prepare, 0, 60);
+  const rest = cleanInt(p?.rest, 0, 600);
+  const rounds = cleanInt(p?.rounds, 1, 99);
+  if ((!name && !allowUnnamed) || !list || (!list.length && !allowEmpty)) return null;
+  if (prepare === null || rest === null || rounds === null) return null;
+  return { name, prepare, rest, rounds, exercises: list };
+}
+
+function cleanHistoryEntry(h) {
+  const time = typeof h?.date === 'string' ? Date.parse(h.date) : NaN;
+  const list = cleanExercises(h?.exercises);
+  const durationSeconds = cleanInt(h?.durationSeconds, 0, 7 * 86400);
+  if (Number.isNaN(time) || !list || durationSeconds === null) return null;
+  return {
+    date: new Date(time).toISOString(),
+    planName: cleanName(h.planName, 100) || null,
+    durationSeconds,
+    rounds: cleanInt(h.rounds, 1, 99) ?? 1,
+    exercises: list,
+  };
+}
+
+function backupData() {
+  return {
+    app: 'treino-timer',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    presets: loadPresets(),
+    catalog: loadCatalog(),
+    history: loadHistory(),
+  };
+}
+
+// Adds `incoming` to `current` without replacing anything: same name and same
+// content is skipped, same name and other content comes in as "Nome (importado)".
+function mergeByName(current, incoming, keyOf) {
+  const out = current.slice();
+  let added = 0;
+  for (const item of incoming) {
+    let candidate = item;
+    for (let n = 1; ; n++) {
+      const clash = out.find((x) => x.name === candidate.name);
+      if (!clash) {
+        out.push(candidate);
+        added += 1;
+        break;
+      }
+      if (keyOf(clash) === keyOf(candidate)) break;
+      candidate = { ...item, name: `${item.name} (importado${n > 1 ? ` ${n}` : ''})` };
+    }
+  }
+  return { list: out, added };
+}
+
+function importBackup(data) {
+  if (data?.app !== 'treino-timer' || data.version !== 1) {
+    throw new Error('Este ficheiro não é uma cópia do Treino Timer');
+  }
+  let skipped = 0;
+  const clean = (list, fn) => (Array.isArray(list) ? list : []).map((x) => fn(x)).filter((x) => {
+    if (!x) skipped += 1;
+    return x;
+  });
+  const presets = mergeByName(loadPresets(), clean(data.presets, cleanPlan), planKey);
+  const catalog = mergeByName(loadCatalog(), clean(data.catalog, cleanExercise),
+    (e) => JSON.stringify([e.name, e.mode, e.mode === 'reps' ? e.reps : e.seconds]));
+
+  const history = loadHistory();
+  const seen = new Set(history.map((h) => `${h.date}|${h.durationSeconds}`));
+  let addedHistory = 0;
+  for (const h of clean(data.history, cleanHistoryEntry)) {
+    const key = `${h.date}|${h.durationSeconds}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    history.push(h);
+    addedHistory += 1;
+  }
+  history.sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+  if (history.length > HISTORY_MAX_ENTRIES) history.length = HISTORY_MAX_ENTRIES;
+
+  // All or nothing: put everything back if the storage fills up half way.
+  const updates = [[PRESETS_KEY, presets.list], [CATALOG_KEY, catalog.list], [HISTORY_KEY, history]];
+  const before = updates.map(([key]) => [key, localStorage.getItem(key)]);
+  try {
+    for (const [key, value] of updates) localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    for (const [key] of before) localStorage.removeItem(key);
+    for (const [key, value] of before) if (value !== null) localStorage.setItem(key, value);
+    throw new Error('Sem espaço para importar; nada foi alterado');
+  }
+  return { presets: presets.added, catalog: catalog.added, history: addedHistory, skipped };
+}
+
+el('btn-export').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(backupData(), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `treino-timer-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+
+el('btn-import').addEventListener('click', () => el('import-file').click());
+
+el('import-file').addEventListener('change', async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = ''; // so that choosing the same file again fires the event
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    alert('Não foi possível ler o ficheiro.');
+    return;
+  }
+  try {
+    const r = importBackup(data);
+    renderPresets();
+    renderCatalog();
+    renderHistory();
+    renderDraftCard();
+    alert(`Importados: ${r.presets} planos, ${r.catalog} exercícios, ${r.history} treinos.`
+      + (r.skipped ? `\nIgnorados por estarem incompletos: ${r.skipped}.` : ''));
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
 // ---------- Audio / vibration ----------
 
 let audioCtx = null;
@@ -592,6 +805,7 @@ let audioCtx = null;
 function beep(freq, durationMs) {
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state !== 'running') audioCtx.resume();
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
@@ -633,7 +847,9 @@ let wakeLock = null;
 async function requestWakeLock() {
   try {
     if ('wakeLock' in navigator) {
+      releaseWakeLock();
       wakeLock = await navigator.wakeLock.request('screen');
+      if (!screens.run.classList.contains('active')) releaseWakeLock(); // stopped meanwhile
     }
   } catch {
     /* not available / denied, ignore */
@@ -650,6 +866,7 @@ function releaseWakeLock() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && screens.run.classList.contains('active')) {
     requestWakeLock();
+    tick(); // catch up with the time spent in the background
   }
 });
 
@@ -657,7 +874,9 @@ document.addEventListener('visibilitychange', () => {
 
 let plan = [];       // list of {phase: 'prepare'|'work'|'rest', duration, label, round, totalRounds}
 let planIndex = 0;
-let remaining = 0;   // seconds left in current step
+let remaining = 0;   // seconds left in current step, as shown on screen
+let stepEnd = 0;     // Date.now() at which the current timed step ends
+let pausedMs = 0;    // milliseconds left in the step when it was paused
 let ticking = null;  // interval handle
 let paused = false;
 let currentCfg = null;    // cfg used to build the running plan, kept for history logging
@@ -733,66 +952,90 @@ function renderStep() {
   }
 }
 
+// Time comes from the clock, not from counting ticks: Chrome slows down or freezes
+// timers in the background, and the workout must not run late because of that.
 function startTicking() {
   clearInterval(ticking);
-  ticking = setInterval(() => {
-    if (paused) return;
-    const step = plan[planIndex];
-    if (step.mode === 'reps') return; // manual step, advanced only via "Concluído"
-    remaining -= 1;
-    if (remaining <= 3 && remaining > 0) cueTick();
-    if (remaining <= 0) {
-      advanceStep();
-      return;
-    }
-    el('time-display').textContent = formatTime(remaining);
-    setRingProgress(remaining / step.duration);
-  }, 1000);
+  ticking = setInterval(tick, 100);
 }
 
-function advanceStep() {
-  planIndex += 1;
-  if (planIndex >= plan.length) {
-    finishWorkout();
-    return;
+// Enters step `index`, which began at `startTime`. Returns false past the last step.
+function enterStep(index, startTime) {
+  if (index >= plan.length) return false;
+  planIndex = index;
+  const step = plan[index];
+  const ms = step.mode === 'reps' ? 0 : step.duration * 1000;
+  remaining = ms / 1000;
+  stepEnd = startTime + ms;
+  pausedMs = ms;
+  return true;
+}
+
+function tick() {
+  if (paused || !screens.run.classList.contains('active')) return;
+  const now = Date.now();
+  let advanced = false;
+  while (plan[planIndex].mode === 'time' && now >= stepEnd) {
+    const end = stepEnd;
+    if (!enterStep(planIndex + 1, end)) {
+      finishWorkout(end);
+      return;
+    }
+    advanced = true;
   }
   const step = plan[planIndex];
-  remaining = step.mode === 'reps' ? 0 : step.duration;
-  cuePhaseChange(step.phase === 'work');
+  if (advanced) cuePhaseChange(step.phase === 'work');
+  if (step.mode === 'time') {
+    const seconds = Math.min(step.duration, Math.ceil((stepEnd - now) / 1000));
+    if (seconds !== remaining) {
+      remaining = seconds;
+      if (!advanced && remaining <= 3) cueTick();
+      if (!advanced) renderStep();
+    }
+  }
+  if (advanced) renderStep();
+}
+
+// "Saltar" and "Concluído": the next step starts now, with its full time.
+function advanceStep() {
+  const now = Date.now();
+  // The screen for repetitions has no pause button, so a pause cannot outlive it.
+  if (plan[planIndex].mode === 'reps' || plan[planIndex + 1]?.mode === 'reps') {
+    paused = false;
+    showPauseIcon();
+  }
+  if (!enterStep(planIndex + 1, now)) {
+    finishWorkout(now);
+    return;
+  }
+  cuePhaseChange(plan[planIndex].phase === 'work');
   renderStep();
 }
 
-function finishWorkout() {
+function finishWorkout(endTime) {
   clearInterval(ticking);
   releaseWakeLock();
-  recordHistory();
+  recordHistory(endTime);
   cueDone();
   showScreen('done');
 }
 
-function startWorkout() {
-  if (exercises.length === 0) {
+function startWorkout(cfg = currentDraft()) {
+  if (cfg.exercises.length === 0) {
     showTab('plano');
     el('plan-pick').focus();
     return;
   }
-  const cfg = {
-    prepare: Number(el('prepare').value) || 0,
-    rest: Number(el('rest').value) || 0,
-    rounds: Number(el('rounds').value) || 1,
-    exercises,
-  };
-  const planName = el('preset-name').value.trim();
+  const planName = cfg.name;
   if (planName && loadPresets().some((p) => p.name === planName)) {
     try { localStorage.setItem(LAST_PLAN_KEY, planName); } catch { /* storage unavailable */ }
     renderPresets();
   }
   plan = buildPlan(cfg);
-  planIndex = 0;
-  remaining = plan[0].mode === 'reps' ? 0 : plan[0].duration;
   paused = false;
   currentCfg = cfg;
   workoutStartTime = Date.now();
+  enterStep(0, workoutStartTime);
   showPauseIcon();
   renderStep();
   showScreen('run');
@@ -800,20 +1043,23 @@ function startWorkout() {
   startTicking();
 }
 
-el('btn-start').addEventListener('click', startWorkout);
+el('btn-start').addEventListener('click', () => startWorkout());
 
+// SVG elements have no `hidden` property, so the attribute has to be set.
 function showPauseIcon() {
-  el('icon-pause').hidden = false;
-  el('icon-play').hidden = true;
+  el('icon-pause').toggleAttribute('hidden', false);
+  el('icon-play').toggleAttribute('hidden', true);
 }
 
 function showPlayIcon() {
-  el('icon-pause').hidden = true;
-  el('icon-play').hidden = false;
+  el('icon-pause').toggleAttribute('hidden', true);
+  el('icon-play').toggleAttribute('hidden', false);
 }
 
 el('btn-pause').addEventListener('click', () => {
   paused = !paused;
+  if (paused) pausedMs = Math.max(0, stepEnd - Date.now());
+  else stepEnd = Date.now() + pausedMs;
   if (paused) showPlayIcon(); else showPauseIcon();
 });
 
@@ -837,6 +1083,7 @@ el('btn-again').addEventListener('click', () => {
 
 // ---------- init ----------
 
+restoreDraft();
 renderExerciseList();
 renderPresets();
 renderHistory();
